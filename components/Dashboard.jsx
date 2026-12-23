@@ -1,12 +1,33 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Brand, Icon } from './Graphics'
 import Overview from './Overview'
 import StationList from './StationList'
 import { createDashboard } from '../lib/dashboard'
 import { date, range, DAY } from '../lib/data'
+
+// Decorative particles with stable positions (no random values during rendering).
+function AmbientBackdrop() {
+  return (
+    <div className="gp-ambient" aria-hidden="true">
+      {Array.from({ length: 36 }, (_, i) => (
+        <span
+          key={i}
+          className="gp-particle"
+          style={{
+            '--x': ((i * 43 + 7) % 100) + '%',
+            '--y': ((i * 29 + 11) % 100) + '%',
+            '--size': (3 + (i % 3)) + 'px',
+            '--duration': (9 + (i % 8)) + 's',
+            '--delay': -(i % 13) + 's',
+          }}
+        />
+      ))}
+    </div>
+  )
+}
 
 function Header({ screen }) {
   return (
@@ -123,15 +144,29 @@ function Footer({ screen }) {
 export default function Dashboard() {
   const [screen, setScreen] = useState(null)
   const controller = useRef(null)
-  // Mount browser-only map, dialog and event handling after hydration.
-  useEffect(() => {
-    controller.current = createDashboard((next) =>
-      flushSync(() => setScreen(next)),
+  const dialogRef = useRef(null)
+  const tipRef = useRef(null)
+  // Bind to this instance only. Fast Refresh and Strict Mode can remount it.
+  useLayoutEffect(() => {
+    const app = createDashboard(
+      (next) => flushSync(() => setScreen(next)),
+      dialogRef.current,
+      tipRef.current,
     )
-    return () => controller.current?.destroy()
+    controller.current = app
+    return () => {
+      app.destroy()
+      controller.current = null
+    }
   }, [])
+
+  // The map and chart elements exist only after React commits the new view.
+  useLayoutEffect(() => {
+    if (screen?.model) controller.current?.mountView(screen.model)
+  }, [screen])
   return (
     <>
+      <AmbientBackdrop />
       <Header screen={screen} />
       <main className="wrap">
         <div className="between heading">
@@ -168,8 +203,10 @@ export default function Dashboard() {
         </div>
         <Footer screen={screen} />
       </main>
-      <dialog aria-labelledby="dialogTitle" />
-      <div id="tip" className="tip" role="tooltip" />
+      <dialog ref={dialogRef} id="gridpulse-dialog" aria-labelledby="dialogTitle" />
+      <div ref={tipRef} id="tip" className="tip" role="tooltip" />
     </>
   )
 }
+
+// GridPulse ambient visual v1

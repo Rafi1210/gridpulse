@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import EvChargingScene from './EnergyWave'
 import { Icon, ChargerArt } from './Graphics'
+import { priorityIcon } from '../lib/markup'
 import {
   fmt,
   pad,
@@ -33,7 +35,7 @@ export function Info() {
 export function Badge({ rank, title = labels[rank] }) {
   return (
     <span className={'badge ' + labels[rank].toLowerCase()}>
-      <i className="dot" />
+      <Icon name={priorityIcon(rank, title)} />
       {title}
     </span>
   )
@@ -536,7 +538,7 @@ export function StationMap({ model, state }) {
         </div>
       </div>
       <div className="mapContent">
-        <div className="mapWindow" aria-label="Station locations">
+        <div className="mapWindow" aria-label="Station locations. Use mouse wheel to zoom.">
           <div className="vectorStage">
             <canvas aria-hidden="true" />
             <div className="mapPins" />
@@ -553,6 +555,8 @@ export function StationMap({ model, state }) {
             </button>
           </div>
           <div className="mapKey" />
+          <span className="wheelHint"><Icon name="search" /> Scroll to zoom</span>
+          <div className="mapStatus" role="status" hidden />
           <div className="attribution">
             <a target="_blank" rel="noopener" href="https://openfreemap.org/">
               OpenFreeMap
@@ -601,6 +605,8 @@ function Spark({ history, index, span }) {
       <path d={line + ' L89 38 H3 Z'} fill={'url(#kFill' + index + ')'} />
       <path
         d={line}
+        className="gp-spark-line"
+        pathLength="100"
         fill="none"
         stroke="currentColor"
         strokeWidth="2.5"
@@ -613,112 +619,130 @@ function Spark({ history, index, span }) {
   )
 }
 
-function InsightRow({ station, title, note, figure }) {
+function InsightDetails({ index, model, x }) {
+  const [filter, setFilter] = useState('All')
+  const [limit, setLimit] = useState(5)
+  const revenue = (n) => fmt(n) + ' BDT'
+  const affected = new Set(x.stopped.map((r) => r.s.id)).size
+  const faultCount = x.stopped.filter((r) => r.fault).length
+  const positive = x.moves.filter((r) => r.diff > 0).length
+  const negative = x.moves.filter((r) => r.diff < 0).length
+  const idleHours = (r) => Math.floor((model.to - r.last.start) / 3600000)
+  const chargerName = (r) => r.s.name + ' · ' + r.c.charger_id.slice(-2)
+  const categories = [
+    [['All', x.stopped.length], ['Open fault', faultCount], ['No open fault', x.stopped.length - faultCount]],
+    [['All', x.stopped.length], ['Open fault', faultCount], ['No open fault', x.stopped.length - faultCount]],
+    [['All', positive + negative], ['Gains', positive], ['Drops', negative]],
+    [['All', x.stale.length + x.repeat.length], ['To verify', x.stale.length], ['Recurring', x.repeat.length]],
+  ][index]
+  let rows = []
+  let heading = ''
+  let units = ''
+  let stats = []
+
+  if (index === 0 || index === 1) {
+    const idle = index === 0
+    heading = idle ? 'Idle duration' : 'Estimated revenue at risk'
+    units = idle ? 'Hours' : 'BDT/day'
+    rows = x.stopped.map((r) => ({
+      key: r.c.charger_id, station: r.s, title: chargerName(r),
+      note: idle ? 'Last start ' + date(r.last.start) : (r.fault ? names[r.fault.code] : 'No open fault'),
+      category: r.fault ? 'Open fault' : 'No open fault',
+      value: idle ? idleHours(r) : r.perDay,
+      display: idle ? fmt(idleHours(r)) + 'h' : fmt(r.perDay),
+      secondary: idle ? (r.fault ? names[r.fault.code] : 'No open fault') : (x.lost ? fmt(r.perDay / x.lost * 100, 1) + '%' : '0%'),
+      fault: r.fault?.fault_id,
+      severity: r.fault?.severity,
+      rank: r.fault?.rank ?? 0,
+    })).sort((a, b) => b.value - a.value)
+    stats = idle
+      ? [['Affected stations', affected], ['Longest idle', fmt(Math.max(0, ...x.stopped.map(idleHours))) + 'h']]
+      : [['At risk / day', revenue(x.lost)], ['Affected stations', affected]]
+  } else if (index === 2) {
+    heading = 'Revenue movement'
+    units = 'BDT'
+    rows = x.moves.filter((r) => r.diff !== 0).map((r) => ({
+      key: r.s.id, station: r.s, title: r.s.name, note: r.s.area,
+      category: r.diff > 0 ? 'Gains' : 'Drops', value: Math.abs(r.diff),
+      display: signed(r.diff), direction: r.diff > 0 ? 'gain' : 'loss',
+    })).sort((a, b) => b.value - a.value)
+    stats = [['This period', revenue(x.total)], ['Previous period', model.canCompare ? revenue(x.prior) : '—']]
+  } else {
+    heading = 'Faults to review'
+    units = 'Starts / repeats'
+    rows = [
+      ...x.stale.map((r) => ({
+        key: r.f.fault_id, station: r.s, title: r.s.name + ' · ' + r.f.charger_id.slice(-2),
+        note: names[r.f.code], category: 'To verify', value: r.after,
+        display: plural(r.after, 'start'), fault: r.f.fault_id, severity: r.f.severity, rank: r.f.rank,
+      })),
+      ...x.repeat.map((r) => ({
+        key: r.c.charger_id + r.code, station: r.s, title: chargerName(r),
+        note: names[r.code], category: 'Recurring', value: r.n,
+        display: r.n + ' times',
+      })),
+    ]
+    stats = [['To verify', x.stale.length], ['Recurring', x.repeat.length]]
+  }
+
+  const visible = rows.filter((r) => filter === 'All' || r.category === filter)
+  const maximum = Math.max(1, ...rows.map((r) => r.value))
   return (
-    <li>
-      <button data-st={station.id}>
-        <span>
-          <b>{title}</b>
-          <small>{note}</small>
-        </span>
-        <strong>{figure}</strong>
-      </button>
-    </li>
+    <div className="insightDetail">
+      <div className="insightSummary">
+        {stats.map(([label, value]) => (
+          <div key={label} className="insightStat"><small>{label}</small><b>{value}</b></div>
+        ))}
+      </div>
+      <div className="insightList">
+        <div className="insightToolbar">
+          <h3>{heading}</h3>
+          <div className="insightFilters" aria-label="Filter breakdown">
+            {categories.map(([label, count]) => (
+              <button key={label} type="button" aria-pressed={filter === label}
+                onClick={() => { setFilter(label); setLimit(5) }}>
+                {label} <b>{count}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="insightColumns" aria-hidden="true"><span>Station</span><span>{units}</span></div>
+        {visible.length ? (
+          <ul>
+            {visible.slice(0, limit).map((r) => (
+              <li key={r.key}>
+                <button className="insightRow" data-st={r.station.id} data-fid={r.fault}
+                  aria-label={r.title + ', ' + r.display + ' ' + units + ', view station details'}>
+                  <span className="insightName">
+                    {r.rank !== undefined && <span className={'insightPriority ' + labels[r.rank].toLowerCase()}>
+                      <Icon name={priorityIcon(r.rank, r.severity)} />
+                    </span>}
+                    {r.rank === undefined && <span className={'insightPriority ' + (r.direction || '')}>
+                      <Icon name={r.direction ? (r.direction === 'gain' ? 'upR' : 'downR') : 'Faults'} />
+                    </span>}
+                    <span><b>{r.title}</b><small>{r.note}</small></span>
+                  </span>
+                  <span className="insightMagnitude">
+                    <span className={'insightAmount ' + (r.direction || '')}>{r.display}{r.secondary && <small>{r.secondary}</small>}</span>
+                    <span className="insightBar"><i style={{ width: Math.max(2, r.value / maximum * 100) + '%' }} /></span>
+                  </span>
+                  <Icon name="next" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <div className="insightEmpty">{index === 2 && !model.canCompare ? 'No comparison period available.' : 'No matching items.'}</div>}
+        {visible.length > 5 && <button className="insightMore" onClick={() => setLimit(limit >= visible.length ? 5 : visible.length)}>
+          {limit >= visible.length ? 'Show less' : 'Show all ' + visible.length} <Icon name="down" />
+        </button>}
+      </div>
+    </div>
   )
 }
 
 export function Insights({ model, insights: x, history }) {
   const [expanded, setExpanded] = useState(-1)
-  const none = (text) => <p className="small">{text}</p>
-  const lost = x.stopped.length ? (
-    <ul>
-      {x.stopped.map((r) => (
-        <InsightRow
-          key={r.c.charger_id}
-          station={r.s}
-          title={r.s.name + ', ' + r.c.charger_id.slice(-2)}
-          note={r.fault ? names[r.fault.code] : 'No open fault'}
-          figure={fmt(r.perDay) + ' BDT/day'}
-        />
-      ))}
-    </ul>
-  ) : (
-    none('No idle chargers (48h+).')
-  )
-  const ends = [...x.moves.slice(0, 2), ...x.moves.slice(-2)].filter(
-    (r, i, a) => r.diff && a.findIndex((q) => q.s.id === r.s.id) === i,
-  )
-  const up = x.areaMoves[0],
-    down = x.areaMoves[x.areaMoves.length - 1]
-  const movers = ends.length ? (
-    <>
-      {x.areaMoves.length > 1 &&
-        none(
-          'By area: ' +
-            up.area +
-            ' ' +
-            signed(up.diff) +
-            ' BDT, ' +
-            down.area +
-            ' ' +
-            signed(down.diff) +
-            ' BDT.',
-        )}
-      <ul>
-        {ends.map((r) => (
-          <InsightRow
-            key={r.s.id}
-            station={r.s}
-            title={r.s.name}
-            note={r.s.area}
-            figure={
-              <span className={r.diff > 0 ? 'gain' : 'loss'}>
-                {signed(r.diff)} BDT
-              </span>
-            }
-          />
-        ))}
-      </ul>
-    </>
-  ) : (
-    none(model.canCompare ? 'No change.' : 'No comparison data.')
-  )
-  const checks = [
-    ...x.stale.map((r) => (
-      <InsightRow
-        key={r.f.fault_id}
-        station={r.s}
-        title={r.s.name + ', ' + r.f.charger_id.slice(-2)}
-        note={names[r.f.code] + ' · charging active'}
-        figure={plural(r.after, 'start')}
-      />
-    )),
-    ...x.repeat.map((r) => (
-      <InsightRow
-        key={r.c.charger_id + r.code}
-        station={r.s}
-        title={r.s.name + ', ' + r.c.charger_id.slice(-2)}
-        note={names[r.code] + ' · recurring'}
-        figure={r.n + ' times'}
-      />
-    )),
-  ]
   const delta = history[history.length - 1][2]
-  const idle = x.stopped.length ? (
-    <ul>
-      {x.stopped.map((r) => (
-        <InsightRow
-          key={r.c.charger_id}
-          station={r.s}
-          title={r.s.name + ' · ' + r.c.charger_id.slice(-2)}
-          note={'Last start ' + date(r.last.start)}
-          figure={Math.floor((model.to - r.last.start) / 3600000) + 'h idle'}
-        />
-      ))}
-    </ul>
-  ) : (
-    lost
-  )
   const cards = [
     [
       'Idle chargers',
@@ -726,7 +750,6 @@ export function Insights({ model, insights: x, history }) {
       'No starts · 48h+',
       '#3859df',
       'M2 21h14M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M15 10h1a2 2 0 0 1 2 2v4a1.5 1.5 0 1 0 3 0V8l-3-3M10 7l-3 5h5l-3 5',
-      idle,
     ],
     [
       'Daily risk',
@@ -734,7 +757,6 @@ export function Insights({ model, insights: x, history }) {
       'Est. BDT per day',
       '#db365b',
       'M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6M21 12h-5a2 2 0 0 0 0 4h5',
-      lost,
     ],
     [
       'Revenue',
@@ -754,7 +776,6 @@ export function Insights({ model, insights: x, history }) {
         : delta < 0
           ? 'M2 6l7 7 4-4 9 9m-7 0h7v-7'
           : 'M2 18l7-7 4 4 9-9m-7 0h7v7',
-      movers,
     ],
     [
       'Fault checks',
@@ -762,7 +783,6 @@ export function Insights({ model, insights: x, history }) {
       x.stale.length + ' to verify · ' + x.repeat.length + ' repeat',
       '#c26a06',
       'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v5m0 3v.2',
-      checks.length ? <ul>{checks}</ul> : none('No flagged faults.'),
     ],
   ]
   return (
@@ -808,9 +828,12 @@ export function Insights({ model, insights: x, history }) {
           key={c[0]}
           className="pulseBody"
           id={'detailsK' + i}
-          hidden={expanded !== i}
+          aria-hidden={expanded !== i}
+          inert={expanded !== i}
         >
-          {c[5]}
+          <div className="gp-pulse-clip">
+            <div className="gp-pulse-content"><InsightDetails index={i} model={model} x={x} /></div>
+          </div>
         </div>
       ))}
     </section>
@@ -990,10 +1013,25 @@ export function FaultSummary({ model }) {
   )
 }
 
+function NetworkIntro() {
+  return (
+    <section className="gp-intro" aria-label="Welcome to GridPulse">
+      <div className="gp-intro-copy">
+        <h2>Keep Dhaka <span>moving.</span></h2>
+        <p>Track charging demand and see where repairs come first.</p>
+      </div>
+      <div className="gp-intro-art" aria-hidden="true">
+        <EvChargingScene />
+      </div>
+    </section>
+  )
+}
+
 export default function Overview({ screen, onRank }) {
   const { model, state, insights, history, chart } = screen
   return (
     <>
+      <NetworkIntro />
       <Briefing model={model} insights={insights} />
       <div className="top">
         <Health model={model} />
@@ -1012,3 +1050,7 @@ export default function Overview({ screen, onRank }) {
     </>
   )
 }
+
+// GridPulse smooth motion v1
+
+// GridPulse ambient visual v1
