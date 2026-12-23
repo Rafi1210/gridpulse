@@ -1,20 +1,40 @@
-# GridPulse — Design Notes
+# GridPulse - Design Notes
 
-## How the layout answers the task
+**Dhaka EV charging network** · 30 days · 40 stations · 172 chargers
 
-- **Network health and dispatch.** The first row shows stations by recorded fault severity and a priority-ranked dispatch queue. Age, assigned technician and missing-ticket shortcuts help identify urgent work. The map provides area and station context for dispatch.
-- **Business performance.** The performance chart compares revenue, sessions and energy with the preceding period of equal length. Insight cards surface unusually idle chargers, estimated daily revenue at risk, revenue changes and faults that may require verification.
-- **Demand and capacity.** A weekday/hour heatmap reveals peak starting times. The map's demand/utilisation layers and the charger utilisation bars help find demand concentration and unused installed capacity. Clicking a station opens charger, session, fault and trend details. Area/date controls are shared across views.
+## What the dashboard shows
+
+| Question | How the dashboard answers it |
+| --- | --- |
+| **Which stations need help first?** | The dispatch list ranks stations by urgency. The doughnut chart shows which open faults are most common. |
+| **How is the business doing?** | Line charts compare revenue, sessions and energy delivered with the previous period of the same length. |
+| **When is demand high? Where is capacity unused?** | The heatmap shows session starts by weekday and hour. Ranked bars highlight stations with low charger utilisation. |
 
 ## Two design decisions
 
-1. Put health and technician dispatch first. I considered starting with revenue KPIs, but immediate operational triage takes priority for the morning workflow. Status colours and direct labels make severity easier to scan.
-2. Used a heatmap for repeated hour-of-day patterns, ranked bars for occupancy and a line chart for period comparisons. I considered a single combined chart, but separate visualisations make these distinct questions easier to answer. Compact KPI cards offer drill-downs to keep the overview focused.
+1. **Put urgent repairs first.** I considered showing revenue first, but each morning the team needs to decide where to send technicians. Colours, icons and labels make urgency easy to scan.
+2. **Group all eight KPI cards.** Expanding a card pushed the charts down. Each card now opens a searchable modal so users can check station details without losing their place.
 
-## Data quality and interpretation
+## Why I added the map
 
-The 30-day export has 40 stations, 172 chargers and 16,562 session rows. The data adapter excludes 12 duplicate session IDs and 10 records with invalid duration or energy (4 zero duration, 6 negative energy). Nine missing revenue values are reconstructed from energy × station price, rounded to two decimal places. Distinct IDs with overlapping starts are retained because there is insufficient evidence to identify the incorrect record; overlapping occupied minutes are merged per charger for utilisation. Faults unresolved at the cutoff remain open. Clear means no recorded open fault, not confirmed live availability. The 48-hour idle signal uses historical activity, and daily revenue at risk is an estimate based on recent charging revenue. Comparisons require a complete preceding period.
+Two stations can be far apart on the dispatch list but on the same street. The map helps the team **group nearby repairs into one trip**. Users can zoom in, open a station and switch between **Priority**, **Demand** and **Utilisation**.
+
+I used HTML Canvas to plot station coordinates from `gridpulse-data.json` over local OpenStreetMap data in `dhaka-map.json`.
+
+## Car animation
+
+The red EV moves as users scroll. I kept it inside the banner so it never covers the charts.
+
+## Data quality
+
+> **16,562 raw rows → 22 excluded → 16,540 sessions analysed**
+
+- **Excluded rows.** I removed 12 duplicates, 4 sessions with zero duration and 6 with negative energy.
+- **Missing revenue.** I calculated 9 missing values using energy delivered in kWh × station price per kWh.
+- **Overlapping sessions.** I kept sessions with different IDs. For utilisation, I counted shared minutes only once per charger.
+- **Station status.** Unresolved faults remain open. “Clear” means no recorded open fault. Live availability is unknown.
+- **Daily revenue at risk.** I estimated this from past earnings of chargers with no starts for over 48 hours.
 
 ## AI use
 
-I used AI to assist with interpreting the assessment, exploring layout ideas, implementing and refining the prototype, converting it to Next.js, and testing the build and interactions. The main views are React components, with the original canvas/SVG renderers and native detail/dialog logic retained as separate browser utilities. The design and calculations should be explained and reviewed against the provided data during the walkthrough.
+I used AI to explore layouts, build the Next.js dashboard, check calculations, generate the car and tunnel images, and test interactions.

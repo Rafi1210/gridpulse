@@ -1,4 +1,4 @@
-# GridPulse: EV Charging Network Dashboard
+# GridPulse: EV Charging Network Operations Dashboard
 
 The GridPulse dashboard built by Next.js App Router project using JavaScript, React, and plain CSS. All charts, stations, filters, the interactive map, station detail sheets, and KPI cards use the supplied fictional dataset. No database, account, API key, or backend setup is required.
 
